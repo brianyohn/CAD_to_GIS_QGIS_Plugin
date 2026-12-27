@@ -8,11 +8,12 @@ QGIS-only: call from the main thread.
 """
 from __future__ import annotations
 
-import os
 import logging
+import math
+import os
 from typing import Iterable, List, Optional, Tuple
 
-from qgis.core import QgsProject, QgsVectorLayer
+from qgis.core import QgsLineSymbol, QgsProject, QgsVectorLayer
 
 _log = logging.getLogger(__name__)
 _GEOM_ORDER = {"POINT": 0, "LINE": 1, "POLYGON": 2}
@@ -75,39 +76,122 @@ def load_outputs(written: Iterable[dict], driver: str, group_name: Optional[str]
 def _configure_line_layer(layer: QgsVectorLayer, *, show_vertices: bool, enable_3d: bool):
     renderer = layer.renderer()
     symbol = renderer.symbol() if renderer is not None and hasattr(renderer, "symbol") else None
-    if symbol is None:
+    if not isinstance(symbol, QgsLineSymbol):
         return
 
+    color = _line_symbol_color(symbol)
+
     if show_vertices:
-        try:
-            from qgis.core import QgsMarkerLineSymbolLayer, QgsMarkerSymbol
-            line_symbol = symbol.clone()
-            marker_line = QgsMarkerLineSymbolLayer.create({"placement": "vertex", "rotate": "0"})
-            marker = QgsMarkerSymbol.createSimple({
-                "name": "circle",
-                "size": "1.6",
-                "color": symbol.color().name(),
-                "outline_color": symbol.color().name(),
-                "outline_width": "0.25",
-            })
-            marker_line.setSubSymbol(marker)
-            line_symbol.appendSymbolLayer(marker_line)
-            renderer.setSymbol(line_symbol)
-        except Exception:
-            _log.warning("Could not enable vertex markers on layer %s", layer.name(), exc_info=True)
+        if color is None:
+            _log.warning("Could not enable vertex markers on layer %s: no valid line color",
+                         layer.name())
+        else:
+            try:
+                from qgis.core import QgsMarkerLineSymbolLayer, QgsMarkerSymbol
+                line_symbol = symbol.clone()
+                marker_line = QgsMarkerLineSymbolLayer.create({"placement": "vertex", "rotate": "0"})
+                marker = QgsMarkerSymbol.createSimple({
+                    "name": "circle",
+                    "size": "1.6",
+                    "color": color.name(),
+                    "outline_color": color.name(),
+                    "outline_width": "0.25",
+                })
+                marker_line.setSubSymbol(marker)
+                line_symbol.appendSymbolLayer(marker_line)
+                renderer.setSymbol(line_symbol)
+            except Exception:
+                _log.warning("Could not enable vertex markers on layer %s", layer.name(), exc_info=True)
 
     if enable_3d:
         try:
             from qgis._3d import QgsLine3DSymbol, QgsPhongMaterialSettings, QgsVectorLayer3DRenderer
+        except ImportError as exc:
+            _log.warning("3D line rendering is unavailable for layer %s: %s", layer.name(), exc)
+            return
+
+        try:
             line_3d = QgsLine3DSymbol()
             material = QgsPhongMaterialSettings()
-            material.setDiffuse(symbol.color())
-            line_3d.setMaterial(material)
-            line_3d.setWidth(float(symbol.width()))
-            layer.setRenderer3D(QgsVectorLayer3DRenderer(line_3d))
+            if color is not None:
+                color_set = False
+                set_diffuse = getattr(material, "setDiffuse", None)
+                if callable(set_diffuse):
+                    try:
+                        set_diffuse(color)
+                        color_set = True
+                    except (TypeError, ValueError):
+                        pass
+                if not color_set:
+                    set_base_color = getattr(material, "setColorsFromBase", None)
+                    if callable(set_base_color):
+                        try:
+                            set_base_color(color)
+                            color_set = True
+                        except (TypeError, ValueError):
+                            pass
+                if not color_set:
+                    _log.warning("Could not apply line color to 3D material on layer %s",
+                                 layer.name())
+
+            material_set = False
+            for setter_name in ("setMaterialSettings", "setMaterial"):
+                set_material = getattr(line_3d, setter_name, None)
+                if not callable(set_material):
+                    continue
+                try:
+                    set_material(material)
+                    material_set = True
+                    break
+                except (TypeError, ValueError):
+                    continue
+            if not material_set:
+                _log.warning("Could not attach a 3D material to layer %s", layer.name())
+
+            width_getter = getattr(symbol, "width", None)
+            set_width = getattr(line_3d, "setWidth", None)
+            if callable(width_getter) and callable(set_width):
+                try:
+                    width = float(width_getter())
+                except (TypeError, ValueError):
+                    width = None
+                if width is not None and math.isfinite(width):
+                    set_width(width)
+
+            set_renderer_3d = getattr(layer, "setRenderer3D", None)
+            if callable(set_renderer_3d):
+                set_renderer_3d(QgsVectorLayer3DRenderer(line_3d))
+            else:
+                _log.warning("3D line rendering is unavailable for layer %s", layer.name())
         except Exception:
             _log.warning("Could not configure 3D line visualization on layer %s",
                          layer.name(), exc_info=True)
+
+
+def _line_symbol_color(symbol):
+    color_getter = getattr(symbol, "color", None)
+    if not callable(color_getter):
+        return None
+
+    try:
+        color = color_getter()
+        from qgis.PyQt.QtGui import QColor
+        if not isinstance(color, QColor):
+            original_color = color
+            try:
+                color = QColor(color)
+            except (TypeError, ValueError):
+                name_getter = getattr(original_color, "name", None)
+                if not callable(name_getter):
+                    return None
+                color = QColor(name_getter())
+            if not color.isValid():
+                name_getter = getattr(original_color, "name", None)
+                if callable(name_getter):
+                    color = QColor(name_getter())
+        return color if color.isValid() else None
+    except (ImportError, TypeError, ValueError):
+        return None
 
 
 def default_group_name(cad_path: str) -> str:
