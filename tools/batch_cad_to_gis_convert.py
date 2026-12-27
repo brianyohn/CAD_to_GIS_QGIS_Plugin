@@ -22,7 +22,7 @@ def convert_one(cad_path: str, source_epsg: int, target_epsg: Optional[int],
                 target_layers: Optional[List[str]], block_mode: str,
                 line_merge_tol: float, driver: str, out_path: str, overwrite: bool,
                 dwg_prefer: str, dxf_version: str, layer_prefix: str = "",
-                single_layer_per_geom: bool = False) -> List[dict]:
+                single_layer_per_geom: bool = False, no_transform: bool = False) -> List[dict]:
     input_for_convert = cad_path
     temp_dir = None
     if cad_path.lower().endswith(".dwg"):
@@ -36,7 +36,7 @@ def convert_one(cad_path: str, source_epsg: int, target_epsg: Optional[int],
     try:
         t0 = time.time()
         buckets = precise_convert([input_for_convert], source_epsg=source_epsg, target_epsg=target_epsg,
-                                  include_3d=False, bbox_wgs84=None, target_layers=target_layers,
+                                  include_3d=True, no_transform=no_transform, bbox_wgs84=None, target_layers=target_layers,
                                   block_mode=block_mode, merge_tolerance=line_merge_tol,
                                   on_progress=lambda m: log(f"    {m}"))
         dt = time.time() - t0
@@ -58,6 +58,8 @@ def main():
     ap.add_argument("--driver", default="GPKG", choices=["GPKG", "ESRI_SHP"])
     ap.add_argument("--src-epsg", type=int, default=3826)
     ap.add_argument("--tgt-epsg", type=int, default=None)
+    ap.add_argument("--no-transform", action="store_true",
+                    help="preserve arbitrary coordinates and write outputs without a CRS")
     ap.add_argument("--layers", default="")
     ap.add_argument("--mode", default="keep-merge", choices=["keep-merge","explode"])
     ap.add_argument("--merge-tol", type=float, default=0.2)
@@ -112,7 +114,8 @@ def main():
                 written = convert_one(cad, args.src_epsg, args.tgt_epsg, target_layers,
                                       args.mode, args.merge_tol, driver, out_gpkg,
                                       args.overwrite and idx == 1, args.dwg_prefer, args.dxf_version,
-                                      layer_prefix=f"{stem}__", single_layer_per_geom=args.single_layer)
+                                      layer_prefix=f"{stem}__", single_layer_per_geom=args.single_layer,
+                                      no_transform=args.no_transform)
             else:
                 rel = os.path.relpath(os.path.dirname(cad), input_root)
                 sub = os.path.join(output, rel, os.path.splitext(os.path.basename(cad))[0])
@@ -120,7 +123,8 @@ def main():
                 written = convert_one(cad, args.src_epsg, args.tgt_epsg, target_layers,
                                       args.mode, args.merge_tol, driver, sub,
                                       args.overwrite, args.dwg_prefer, args.dxf_version,
-                                      single_layer_per_geom=args.single_layer)
+                                      single_layer_per_geom=args.single_layer,
+                                      no_transform=args.no_transform)
             count = sum((w.get('count') or 0) for w in written)
             total_written += count
             print(f"[DONE] Layers: {len(written)} | Features: {count}")

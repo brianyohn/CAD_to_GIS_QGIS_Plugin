@@ -626,13 +626,14 @@ def _precise_convert_ezdxf(
     *,
     source_epsg: int = 3826,
     target_epsg: Optional[int] = None,
-    include_3d: bool = False,
+    include_3d: bool = True,
     flat_dist_precise: float = 0.2,
     target_layers: Optional[List[str]] = None,
     bbox_wgs84: Optional[Tuple[float, float, float, float]] = None,
     on_progress: ProgressCB = None,
     block_mode: str = "keep-merge",
     line_merge_tol: float = 0.2,
+    no_transform: bool = False,
 ) -> Dict[Tuple[str, str], "gpd.GeoDataFrame"]:
     import ezdxf
     from shapely.geometry import Point as _Pt
@@ -708,28 +709,31 @@ def _precise_convert_ezdxf(
         return {}
 
     import geopandas as gpd
-    gdf = gpd.GeoDataFrame(rows, geometry="geometry", crs=f"EPSG:{source_epsg or 4326}")
-    return _finalize(gdf, source_epsg, target_epsg, bbox_wgs84, say, tag="convert")
+    crs = None if no_transform else f"EPSG:{source_epsg or 4326}"
+    gdf = gpd.GeoDataFrame(rows, geometry="geometry", crs=crs)
+    return _finalize(gdf, source_epsg, target_epsg, bbox_wgs84, say,
+                     tag="convert", no_transform=no_transform)
 
 
 # ---------------------------------------------------------------------
 # Shared post-processing (both pipelines)
 # ---------------------------------------------------------------------
 
-def _finalize(gdf, source_epsg, target_epsg, bbox_wgs84, say, tag="convert"):
+def _finalize(gdf, source_epsg, target_epsg, bbox_wgs84, say, tag="convert",
+              no_transform=False):
     """bbox filter -> reproject -> X/Y/Z for points -> group into buckets.
 
     The ezdxf pipeline previously skipped this entirely (target EPSG and bbox
     were ignored), and the OGR pipeline never reprojected to EPSG:4326.
     """
-    if bbox_wgs84 and isinstance(bbox_wgs84, (list, tuple)) and len(bbox_wgs84) == 4:
+    if not no_transform and bbox_wgs84 and isinstance(bbox_wgs84, (list, tuple)) and len(bbox_wgs84) == 4:
         from shapely.geometry import box
         say(f"[{tag}] bbox filter (WGS84): {bbox_wgs84}")
         mask = gdf.to_crs(4326).intersects(box(*bbox_wgs84))
         gdf = gdf.loc[mask].copy()
         say(f"[{tag}] inside bbox: {len(gdf)}")
 
-    if target_epsg and int(target_epsg) != int(source_epsg or 4326):
+    if not no_transform and target_epsg and int(target_epsg) != int(source_epsg or 4326):
         say(f"[{tag}] reproject EPSG:{source_epsg} → EPSG:{int(target_epsg)}")
         gdf = gdf.to_crs(epsg=int(target_epsg))
 
@@ -909,6 +913,7 @@ def _convert_ogr_fallback(
     flat_dist_precise: float = 0.2,
     block_mode: str = "keep-merge",
     on_progress: ProgressCB = None,
+    no_transform: bool = False,
 ) -> Dict[Tuple[str, str], "gpd.GeoDataFrame"]:
     """GDAL DXF driver pipeline.
 
@@ -1011,8 +1016,10 @@ def _convert_ogr_fallback(
         say("[ogr] no rows")
         return {}
 
-    gdf = gpd.GeoDataFrame(rows, geometry="geometry", crs=f"EPSG:{source_epsg or 4326}")
-    return _finalize(gdf, source_epsg, target_epsg, bbox_wgs84, say, tag="ogr")
+    crs = None if no_transform else f"EPSG:{source_epsg or 4326}"
+    gdf = gpd.GeoDataFrame(rows, geometry="geometry", crs=crs)
+    return _finalize(gdf, source_epsg, target_epsg, bbox_wgs84, say,
+                     tag="ogr", no_transform=no_transform)
 
 
 def _convert_gdal_cad(
@@ -1024,6 +1031,7 @@ def _convert_gdal_cad(
     bbox_wgs84: Optional[Tuple[float, float, float, float]] = None,
     line_merge_tol: float = 0.0,
     on_progress: ProgressCB = None,
+    no_transform: bool = False,
 ) -> Dict[Tuple[str, str], "gpd.GeoDataFrame"]:
     """Read DWG directly with GDAL's CAD driver (libopencad).
 
@@ -1093,8 +1101,10 @@ def _convert_gdal_cad(
     if not rows:
         say("[cad] no rows")
         return {}
-    gdf = gpd.GeoDataFrame(rows, geometry="geometry", crs=f"EPSG:{source_epsg or 4326}")
-    return _finalize(gdf, source_epsg, target_epsg, bbox_wgs84, say, tag="cad")
+    crs = None if no_transform else f"EPSG:{source_epsg or 4326}"
+    gdf = gpd.GeoDataFrame(rows, geometry="geometry", crs=crs)
+    return _finalize(gdf, source_epsg, target_epsg, bbox_wgs84, say,
+                     tag="cad", no_transform=no_transform)
 
 
 def _merge_buckets(a: dict, b: dict) -> dict:
@@ -1130,10 +1140,11 @@ def precise_convert(
     tgt_epsg: int = None,
     merge_tolerance: float = 0.2,
     block_mode: str = "keep-merge",
-    include_3d: bool = False,
+    include_3d: bool = True,
     bbox_wgs84: Optional[Tuple[float, float, float, float]] = None,
     flat_dist_precise: float = 0.2,
     on_progress: ProgressCB = None,
+    no_transform: bool = False,
     **kwargs
 ):
     """UI-facing wrapper. ezdxf available -> ezdxf pipeline; otherwise -> OGR fallback.
@@ -1159,6 +1170,9 @@ def precise_convert(
     t_epsg = int(t_epsg) if t_epsg else None
     tol = float(merge_tolerance or 0.0)
     flat = float(flat_dist_precise or 0.2)
+    say = _make_say(on_progress)
+    if no_transform and (t_epsg or bbox_wgs84):
+        say("[convert] no-transform mode: target EPSG and WGS84 bbox are ignored")
 
     # *.dwg passed in directly = no ODA/LibreDWG available -> GDAL CAD driver
     # (dwg_support.open_dwg() decides this; converted DWGs arrive here as temp DXF)
@@ -1169,7 +1183,7 @@ def precise_convert(
         dwg_buckets = _convert_gdal_cad(
             dwg_paths, source_epsg=s_epsg, target_epsg=t_epsg,
             target_layers=list(lyr_list) if lyr_list else None, bbox_wgs84=bbox_wgs84,
-            line_merge_tol=tol, on_progress=on_progress)
+            line_merge_tol=tol, on_progress=on_progress, no_transform=no_transform)
         if not dxf_paths:
             return dwg_buckets
 
@@ -1185,7 +1199,7 @@ def precise_convert(
             dxf_paths=dxf_paths, source_epsg=s_epsg, target_epsg=t_epsg,
             target_layers=list(lyr_list) if lyr_list else None, bbox_wgs84=bbox_wgs84,
             line_merge_tol=tol, flat_dist_precise=flat, block_mode=block_mode,
-            on_progress=on_progress,
+            on_progress=on_progress, no_transform=no_transform,
         ))
 
     return _merge_buckets(dwg_buckets, _precise_convert_ezdxf(
@@ -1193,6 +1207,7 @@ def precise_convert(
         include_3d=include_3d, flat_dist_precise=flat,
         target_layers=list(lyr_list) if lyr_list else None, bbox_wgs84=bbox_wgs84,
         on_progress=on_progress, block_mode=block_mode or "keep-merge", line_merge_tol=tol,
+        no_transform=no_transform,
     ))
 
 
@@ -1202,11 +1217,26 @@ def precise_convert(
 
 def _normalize_bucket_geoms(layer_geom_key: tuple, gdf):
     """Ensure geoms match the bucket type; drop incompatible/empty ones and all-null columns."""
-    from shapely.geometry import Point, Polygon, MultiPoint, MultiPolygon
+    from shapely.geometry import Point, Polygon, MultiPoint, MultiPolygon, LineString, MultiLineString
     want = (layer_geom_key[1] or "").upper()
     if want == "LINE":
         gdf = gdf.copy()
-        gdf["geometry"] = [_extract_lineal(g) for g in gdf.geometry]
+        def line3d(geom):
+            lineal = _extract_lineal(geom)
+            if lineal is None:
+                return None
+
+            def promote(line):
+                return LineString([(coord[0], coord[1], coord[2] if len(coord) > 2 else 0.0)
+                                   for coord in line.coords])
+
+            if isinstance(lineal, LineString):
+                return promote(lineal)
+            if isinstance(lineal, MultiLineString):
+                return MultiLineString([promote(line) for line in lineal.geoms])
+            return None
+
+        gdf["geometry"] = [line3d(g) for g in gdf.geometry]
         gdf = gdf[gdf.geometry.notna()]
         gdf = gdf[~gdf.geometry.is_empty]
     elif want == "POLYGON":
@@ -1407,7 +1437,8 @@ def write_outputs(
 
         def _shape_type(gt: str):
             u = (gt or "").upper()
-            return {"POINT": pyshp.POINT, "LINE": pyshp.POLYLINE, "POLYGON": pyshp.POLYGON}.get(u, pyshp.NULL)
+            line_type = getattr(pyshp, "POLYLINEZ", pyshp.POLYLINE)
+            return {"POINT": pyshp.POINT, "LINE": line_type, "POLYGON": pyshp.POLYGON}.get(u, pyshp.NULL)
 
         for key, gdf in failed.items():
             layer, geom = key
@@ -1438,6 +1469,9 @@ def write_outputs(
                         elif shp_type == pyshp.POLYLINE:
                             parts = [list(ls) for ls in g["coordinates"]] if g["type"] == "MultiLineString" else [list(g["coordinates"])]
                             w.line(parts)
+                        elif shp_type == getattr(pyshp, "POLYLINEZ", object()):
+                            parts = [list(ls) for ls in g["coordinates"]] if g["type"] == "MultiLineString" else [list(g["coordinates"])]
+                            w.linez(parts)
                         else:
                             if g["type"] == "MultiPolygon":
                                 parts = [list(r) for poly in g["coordinates"] for r in poly]

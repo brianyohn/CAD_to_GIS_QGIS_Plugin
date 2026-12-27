@@ -18,7 +18,7 @@ except (ImportError, AttributeError):          # QGIS 3.22 - 3.34
     _NO_THREADING = QgsProcessingAlgorithm.Flag.FlagNoThreading
 
 class AlgCadToGisConvert(QgsProcessingAlgorithm):
-    P_INPUT='INPUT'; P_LAYERS='LAYERS'; P_SRC_EPSG='SRC_EPSG'; P_TGT_EPSG='TGT_EPSG'; P_MODE='MODE'; P_MERGE_TOL='MERGE_TOL'    ; P_DRIVER='DRIVER'; P_OUT_GPKG='OUT_GPKG'; P_OUT_FOLDER='OUT_FOLDER'; P_OVERWRITE='OVERWRITE'; P_LOAD='LOAD'; P_SINGLE='SINGLE_PER_GEOM'; P_DWG_PREFER='DWG_PREFER'; P_DXF_VERSION='DXF_VERSION'; P_USE_GROUP='USE_GROUP'; P_GROUP='GROUP_NAME'
+    P_INPUT='INPUT'; P_LAYERS='LAYERS'; P_SRC_EPSG='SRC_EPSG'; P_TGT_EPSG='TGT_EPSG'; P_NO_TRANSFORM='NO_TRANSFORM'; P_SHOW_VERTICES='SHOW_VERTICES'; P_MODE='MODE'; P_MERGE_TOL='MERGE_TOL'    ; P_DRIVER='DRIVER'; P_OUT_GPKG='OUT_GPKG'; P_OUT_FOLDER='OUT_FOLDER'; P_OVERWRITE='OVERWRITE'; P_LOAD='LOAD'; P_SINGLE='SINGLE_PER_GEOM'; P_DWG_PREFER='DWG_PREFER'; P_DXF_VERSION='DXF_VERSION'; P_USE_GROUP='USE_GROUP'; P_GROUP='GROUP_NAME'
     O_SUMMARY='SUMMARY'
 
     def name(self): return 'cad_to_gis_convert'
@@ -40,6 +40,8 @@ class AlgCadToGisConvert(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterString(self.P_LAYERS,'Layer names (CSV, optional; leave empty for ALL)', optional=True))
         self.addParameter(QgsProcessingParameterNumber(self.P_SRC_EPSG,'Source EPSG', type=_INT, defaultValue=3826))
         self.addParameter(QgsProcessingParameterString(self.P_TGT_EPSG,'Target EPSG (optional)', optional=True))
+        self.addParameter(QgsProcessingParameterBoolean(self.P_NO_TRANSFORM,'Treat coordinates as arbitrary (no CRS or reprojection)', defaultValue=False))
+        self.addParameter(QgsProcessingParameterBoolean(self.P_SHOW_VERTICES,'Show line vertices as marker lines', defaultValue=False))
         self.addParameter(QgsProcessingParameterEnum(self.P_MODE,'Block handling mode', options=['keep-merge','explode'], defaultValue=0))
         # Default merge tolerance = 0.0
         self.addParameter(QgsProcessingParameterNumber(self.P_MERGE_TOL,'Line-merge tolerance', type=_DBL, defaultValue=0.0))
@@ -72,6 +74,10 @@ class AlgCadToGisConvert(QgsProcessingAlgorithm):
         src_epsg = int(self.parameterAsInt(parameters, self.P_SRC_EPSG, context))
         tgt_epsg_text = self.parameterAsString(parameters, self.P_TGT_EPSG, context).strip()
         tgt_epsg = int(tgt_epsg_text) if tgt_epsg_text else None
+        no_transform = bool(self.parameterAsBool(parameters, self.P_NO_TRANSFORM, context))
+        show_vertices = bool(self.parameterAsBool(parameters, self.P_SHOW_VERTICES, context))
+        if no_transform:
+            tgt_epsg = None
         mode = ['keep-merge','explode'][int(self.parameterAsEnum(parameters, self.P_MODE, context))]
         merge_tol = float(self.parameterAsDouble(parameters, self.P_MERGE_TOL, context))
         driver = ['GPKG','ESRI Shapefile'][int(self.parameterAsEnum(parameters, self.P_DRIVER, context))]
@@ -101,7 +107,7 @@ class AlgCadToGisConvert(QgsProcessingAlgorithm):
 
         try:
             buckets = precise_convert([input_for_convert], source_epsg=src_epsg, target_epsg=tgt_epsg,
-                                      include_3d=False, bbox_wgs84=None, target_layers=target_layers,
+                                      include_3d=True, no_transform=no_transform, bbox_wgs84=None, target_layers=target_layers,
                                       block_mode=mode, merge_tolerance=merge_tol,
                                       on_progress=feedback.pushInfo)
             out_path = out_gpkg if driver=='GPKG' else out_folder
@@ -119,5 +125,5 @@ class AlgCadToGisConvert(QgsProcessingAlgorithm):
             group = self.parameterAsString(parameters, self.P_GROUP, context).strip()
             use_group = self.parameterAsBool(parameters, self.P_USE_GROUP, context)
             load_outputs(written, driver, group_name=group or default_group_name(cad_path),
-                         use_group=use_group)
+                         use_group=use_group, show_vertices=show_vertices)
         return {self.O_SUMMARY: html}

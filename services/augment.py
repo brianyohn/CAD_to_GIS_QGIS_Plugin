@@ -46,6 +46,7 @@ def collect_annotations_and_blocks(
     keep_block_transform: bool = True,
     target_layers: Optional[List[str]] = None,
     on_progress: ProgressCB = None,
+    no_transform: bool = False,
 ):
     """Return extra buckets (TEXT/MTEXT & BLOCKS) filtered by selected CAD layers.
 
@@ -102,8 +103,9 @@ def collect_annotations_and_blocks(
                 _log.debug("collect_annotations_and_blocks: ignored exception", exc_info=True)
                 continue
         if rows_text:
-            gdf = gpd.GeoDataFrame(rows_text, geometry="geometry", crs=f"EPSG:{src_epsg or 4326}")
-            if tgt_epsg and int(tgt_epsg) != int(src_epsg or 4326):
+            crs = None if no_transform else f"EPSG:{src_epsg or 4326}"
+            gdf = gpd.GeoDataFrame(rows_text, geometry="geometry", crs=crs)
+            if not no_transform and tgt_epsg and int(tgt_epsg) != int(src_epsg or 4326):
                 try: gdf = gdf.to_crs(epsg=int(tgt_epsg))
                 except Exception:
                     _log.debug("collect_annotations_and_blocks: ignored exception", exc_info=True)
@@ -148,8 +150,9 @@ def collect_annotations_and_blocks(
                 _log.debug("collect_annotations_and_blocks: ignored exception", exc_info=True)
                 continue
         if rows_blk:
-            gdfb = gpd.GeoDataFrame(rows_blk, geometry="geometry", crs=f"EPSG:{src_epsg or 4326}")
-            if tgt_epsg and int(tgt_epsg) != int(src_epsg or 4326):
+            crs = None if no_transform else f"EPSG:{src_epsg or 4326}"
+            gdfb = gpd.GeoDataFrame(rows_blk, geometry="geometry", crs=crs)
+            if not no_transform and tgt_epsg and int(tgt_epsg) != int(src_epsg or 4326):
                 try: gdfb = gdfb.to_crs(epsg=int(tgt_epsg))
                 except Exception:
                     _log.debug("collect_annotations_and_blocks: ignored exception", exc_info=True)

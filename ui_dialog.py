@@ -130,12 +130,15 @@ class CadToGisDialog(QDialog):
         # Row 3: Source EPSG
         grid.addWidget(QLabel("Source EPSG"), 3, 0)
         self.src_epsg = QLineEdit("3826")   # empty used to fall back silently
-        grid.addWidget(self.src_epsg, 3, 1, 1, 2)
+        grid.addWidget(self.src_epsg, 3, 1)
+        self.chk_no_transform = QCheckBox("No coordinate transformation (arbitrary coordinates; no CRS)")
 
         # Row 4: Target EPSG
         grid.addWidget(QLabel("Target EPSG (optional)"), 4, 0)
         self.tgt_epsg = QLineEdit()
         grid.addWidget(self.tgt_epsg, 4, 1, 1, 2)
+        self.chk_no_transform.toggled.connect(self.src_epsg.setDisabled)
+        self.chk_no_transform.toggled.connect(self.tgt_epsg.setDisabled)
 
         # Row 5: Block mode
         grid.addWidget(QLabel("Block handling"), 5, 0)
@@ -194,6 +197,8 @@ class CadToGisDialog(QDialog):
         options_wrap = QWidget(); fl = QVBoxLayout(options_wrap); fl.setContentsMargins(0,0,0,0)
         self.chk_overwrite = QCheckBox("Overwrite existing"); self.chk_overwrite.setChecked(False)
         self.chk_single = QCheckBox("Single layer per geometry type (points / lines / polygons) — CAD layer stored as attribute 'cad_layer'"); self.chk_single.setChecked(False)
+        self.chk_show_vertices = QCheckBox("Show line vertices as marker lines")
+        self.chk_show_vertices.setToolTip("Add a marker at each vertex of imported line layers.")
         self.chk_load = QCheckBox("Load outputs into project"); self.chk_load.setChecked(True)
         # put loaded layers into one group (named after the CAD file) instead of the layer list root
         self.chk_group = QCheckBox("Add loaded layers to a group"); self.chk_group.setChecked(True)
@@ -204,7 +209,9 @@ class CadToGisDialog(QDialog):
         self.chk_text_attrs = QCheckBox("Extract TEXT/MTEXT to attributes (annotation points) — only selected layers"); self.chk_text_attrs.setChecked(True)
         self.chk_block_attrs = QCheckBox("Expand block attributes into fields (BLOCKS layer) — only selected layers"); self.chk_block_attrs.setChecked(True)
         self.chk_block_transform = QCheckBox("Keep block transform fields (x,y,rotation,scale) — only selected layers"); self.chk_block_transform.setChecked(True)
-        fl.addWidget(self.chk_overwrite); fl.addWidget(self.chk_single); fl.addWidget(self.chk_load)
+        fl.addWidget(self.chk_overwrite); fl.addWidget(self.chk_single)
+        fl.addWidget(self.chk_no_transform); fl.addWidget(self.chk_show_vertices)
+        fl.addWidget(self.chk_load)
         grp_row = QHBoxLayout(); grp_row.addWidget(self.chk_group); grp_row.addWidget(self.group_edit, 1)
         fl.addLayout(grp_row)
         fl.addWidget(self.chk_text_attrs); fl.addWidget(self.chk_block_attrs); fl.addWidget(self.chk_block_transform)
@@ -493,9 +500,10 @@ class CadToGisDialog(QDialog):
             layers_csv = self.layers_edit.text().strip()
             target_layers = [s.strip() for s in layers_csv.split(',') if s.strip()] if layers_csv else []
             src_epsg = self._parse_epsg(self.src_epsg)
-            if not src_epsg:
+            no_transform = self.chk_no_transform.isChecked()
+            if not no_transform and not src_epsg:
                 raise RuntimeError("Please enter the Source EPSG (e.g. 3826 for TWD97 / TM2 zone 121).")
-            tgt_epsg = self._parse_epsg(self.tgt_epsg)
+            tgt_epsg = None if no_transform else self._parse_epsg(self.tgt_epsg)
             mode = self.block_mode.currentText()
             merge_tol = float(self.merge_tol.value())
             spline_tol = float(self.spline_tol.value())
@@ -520,7 +528,8 @@ class CadToGisDialog(QDialog):
                     src_path=input_for_convert,                    # ← 傳字串，不要包 list
                     source_epsg=src_epsg,
                     target_epsg=tgt_epsg,
-                    include_3d=False,
+                    include_3d=True,
+                    no_transform=no_transform,
                     bbox_wgs84=None,
                     target_layers=(target_layers if target_layers else None),
                     block_mode=mode,
@@ -537,6 +546,7 @@ class CadToGisDialog(QDialog):
                             input_for_convert,
                             src_epsg=src_epsg,
                             tgt_epsg=tgt_epsg,
+                            no_transform=no_transform,
                             include_text=self.chk_text_attrs.isChecked(),
                             include_blocks=self.chk_block_attrs.isChecked(),
                             keep_block_transform=self.chk_block_transform.isChecked(),
@@ -565,7 +575,8 @@ class CadToGisDialog(QDialog):
             if do_load:
                 gname = self.group_edit.text().strip() or default_group_name(cad_path)
                 loaded, used = load_outputs(written, driver, group_name=gname,
-                                            use_group=self.chk_group.isChecked())
+                                            use_group=self.chk_group.isChecked(),
+                                            show_vertices=self.chk_show_vertices.isChecked())
                 if loaded and used:
                     self.log(f"Loaded {len(loaded)} layer(s) into group <b>{html.escape(used)}</b>")
 

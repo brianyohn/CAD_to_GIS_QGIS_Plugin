@@ -20,6 +20,10 @@ This plugin adds a menu entry in QGIS that opens a clean dialog for CAD→GIS co
   - If OGR exposes block transform attributes on points, these are also copied (`Angle`, `Rotation`, `ScaleX`, `ScaleY`, `ScaleZ`).
 - **Reprojection and PRJ writing**
   - Target EPSG (optional) triggers reprojection.
+- **Arbitrary coordinates**
+  - Disable coordinate transformation to preserve coordinates as-is and write without a CRS.
+- **3D lines and vertex display**
+  - Exported line features use 3D geometry; loaded line layers receive a matching 3D color automatically, with optional vertex markers.
 - **Flexible outputs**
   - Write to **GeoPackage (GPKG)** or **ESRI Shapefile**; optionally auto-load into the project.
 
@@ -31,7 +35,7 @@ This plugin adds a menu entry in QGIS that opens a clean dialog for CAD→GIS co
 2. **Input CAD**: choose a `.dxf` or `.dwg`.
 3. Click **Scan Layers** to populate the **Layer Preview** list.  
    Select or check layers → **Copy selected from preview** (leave empty to include all).
-4. Set **Source EPSG** and optional **Target EPSG**.
+4. Set **Source EPSG** and optional **Target EPSG**, or enable **No coordinate transformation** to keep arbitrary coordinates without assigning a CRS.
 5. Choose **Block handling** (`keep-merge` / `explode`) and **Line-merge tolerance** (default `0.0`).
 6. Choose **Output driver** (GPKG/SHP) and an **Output path**.
 7. (Optional) **Overwrite existing** / **Load outputs into project**.
@@ -48,6 +52,9 @@ This plugin adds a menu entry in QGIS that opens a clean dialog for CAD→GIS co
 | **Layer names (CSV)** | Filter by layer names (comma-separated). Leave empty for all. |
 | **Source EPSG** | EPSG code of the input CAD CRS (e.g., `3826`). |
 | **Target EPSG (optional)** | Reproject outputs; leave blank to keep source CRS. |
+| **No coordinate transformation** | Preserve coordinates without assigning a CRS; source and target EPSG values are ignored. Also available in the batch tool as `--no-transform`. |
+| **Show line vertices as marker lines** | Add a marker at each vertex when loading output lines into QGIS. |
+| **3D line visualization** | Line geometries are written as 3D; loaded QGIS line layers get a 3D renderer using their 2D layer color. |
 | **Block handling** | `keep-merge` (per-instance preserve + merge) or `explode`. |
 | **Line-merge tolerance** | Merge tolerance in layer units. **Default: `0.0`**. |
 | **Output driver** | `GPKG` or `ESRI Shapefile`. |

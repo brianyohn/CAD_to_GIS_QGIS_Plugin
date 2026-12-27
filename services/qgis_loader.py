@@ -9,10 +9,12 @@ QGIS-only: call from the main thread.
 from __future__ import annotations
 
 import os
+import logging
 from typing import Iterable, List, Optional, Tuple
 
 from qgis.core import QgsProject, QgsVectorLayer
 
+_log = logging.getLogger(__name__)
 _GEOM_ORDER = {"POINT": 0, "LINE": 1, "POLYGON": 2}
 
 
@@ -25,7 +27,8 @@ def _unique_group_name(root, base: str) -> str:
 
 
 def load_outputs(written: Iterable[dict], driver: str, group_name: Optional[str] = None,
-                 use_group: bool = True) -> Tuple[List[QgsVectorLayer], Optional[str]]:
+                 use_group: bool = True, show_vertices: bool = False,
+                 enable_3d: bool = True) -> Tuple[List[QgsVectorLayer], Optional[str]]:
     """Add written layers to the project.
 
     written:    write_outputs() result dicts ({"path", "layer", "geom", ...})
@@ -48,6 +51,8 @@ def load_outputs(written: Iterable[dict], driver: str, group_name: Optional[str]
         uri = f"{path}|layername={name}" if is_gpkg else path
         v = QgsVectorLayer(uri, str(name), "ogr")
         if v is not None and v.isValid():
+            if str(w.get("geom", "")).upper() == "LINE":
+                _configure_line_layer(v, show_vertices=show_vertices, enable_3d=enable_3d)
             layers.append(v)
     if not layers:
         return layers, None
@@ -65,6 +70,44 @@ def load_outputs(written: Iterable[dict], driver: str, group_name: Optional[str]
         group.addLayer(v)
     group.setExpanded(True)
     return layers, gname
+
+
+def _configure_line_layer(layer: QgsVectorLayer, *, show_vertices: bool, enable_3d: bool):
+    renderer = layer.renderer()
+    symbol = renderer.symbol() if renderer is not None and hasattr(renderer, "symbol") else None
+    if symbol is None:
+        return
+
+    if show_vertices:
+        try:
+            from qgis.core import QgsMarkerLineSymbolLayer, QgsMarkerSymbol
+            line_symbol = symbol.clone()
+            marker_line = QgsMarkerLineSymbolLayer.create({"placement": "vertex", "rotate": "0"})
+            marker = QgsMarkerSymbol.createSimple({
+                "name": "circle",
+                "size": "1.6",
+                "color": symbol.color().name(),
+                "outline_color": symbol.color().name(),
+                "outline_width": "0.25",
+            })
+            marker_line.setSubSymbol(marker)
+            line_symbol.appendSymbolLayer(marker_line)
+            renderer.setSymbol(line_symbol)
+        except Exception:
+            _log.warning("Could not enable vertex markers on layer %s", layer.name(), exc_info=True)
+
+    if enable_3d:
+        try:
+            from qgis._3d import QgsLine3DSymbol, QgsPhongMaterialSettings, QgsVectorLayer3DRenderer
+            line_3d = QgsLine3DSymbol()
+            material = QgsPhongMaterialSettings()
+            material.setDiffuse(symbol.color())
+            line_3d.setMaterial(material)
+            line_3d.setWidth(float(symbol.width()))
+            layer.setRenderer3D(QgsVectorLayer3DRenderer(line_3d))
+        except Exception:
+            _log.warning("Could not configure 3D line visualization on layer %s",
+                         layer.name(), exc_info=True)
 
 
 def default_group_name(cad_path: str) -> str:
