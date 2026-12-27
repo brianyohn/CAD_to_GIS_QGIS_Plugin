@@ -9,11 +9,10 @@ QGIS-only: call from the main thread.
 from __future__ import annotations
 
 import logging
-import math
 import os
 from typing import Iterable, List, Optional, Tuple
 
-from qgis.core import QgsLineSymbol, QgsLineSymbolLayer, QgsProject, QgsVectorLayer
+from qgis.core import QgsLineSymbol, QgsProject, QgsVectorLayer
 
 _log = logging.getLogger(__name__)
 _GEOM_ORDER = {"POINT": 0, "LINE": 1, "POLYGON": 2}
@@ -37,6 +36,8 @@ def load_outputs(written: Iterable[dict], driver: str, group_name: Optional[str]
     group_name: group label (default: name of the CAD file is passed by the caller);
                 an existing group with the same name is kept and a numbered one is added
     use_group:  False -> old behaviour (layers added at the top level)
+    enable_3d:  retained for compatibility; 3D styling is embedded in GPKG layer_styles
+                at write time. Shapefile outputs do not receive embedded 3D styling.
 
     Returns (loaded layers, name of the group actually created or None).
     """
@@ -53,7 +54,7 @@ def load_outputs(written: Iterable[dict], driver: str, group_name: Optional[str]
         v = QgsVectorLayer(uri, str(name), "ogr")
         if v is not None and v.isValid():
             if str(w.get("geom", "")).upper() == "LINE":
-                _configure_line_layer(v, show_vertices=show_vertices, enable_3d=enable_3d)
+                _configure_line_layer(v, show_vertices=show_vertices)
             layers.append(v)
     if not layers:
         return layers, None
@@ -73,16 +74,13 @@ def load_outputs(written: Iterable[dict], driver: str, group_name: Optional[str]
     return layers, gname
 
 
-def _configure_line_layer(layer: QgsVectorLayer, *, show_vertices: bool, enable_3d: bool):
+def _configure_line_layer(layer: QgsVectorLayer, *, show_vertices: bool):
     renderer = layer.renderer()
     symbol = renderer.symbol() if renderer is not None and hasattr(renderer, "symbol") else None
     if not isinstance(symbol, QgsLineSymbol):
         return
 
     color = _line_symbol_color(symbol)
-    # setSymbol() can delete this renderer-owned symbol when vertex markers are added.
-    line_width = _line_symbol_width(symbol) if enable_3d else None
-
     if show_vertices:
         if color is None:
             _log.warning("Could not enable vertex markers on layer %s: no valid line color",
@@ -104,64 +102,6 @@ def _configure_line_layer(layer: QgsVectorLayer, *, show_vertices: bool, enable_
                 renderer.setSymbol(line_symbol)
             except Exception:
                 _log.warning("Could not enable vertex markers on layer %s", layer.name(), exc_info=True)
-
-    if enable_3d:
-        try:
-            from qgis._3d import QgsLine3DSymbol, QgsPhongMaterialSettings, QgsVectorLayer3DRenderer
-        except ImportError as exc:
-            _log.warning("3D line rendering is unavailable for layer %s: %s", layer.name(), exc)
-            return
-
-        try:
-            line_3d = QgsLine3DSymbol()
-            material = QgsPhongMaterialSettings()
-            if color is not None:
-                color_set = False
-                set_diffuse = getattr(material, "setDiffuse", None)
-                if callable(set_diffuse):
-                    try:
-                        set_diffuse(color)
-                        color_set = True
-                    except (TypeError, ValueError):
-                        pass
-                if not color_set:
-                    set_base_color = getattr(material, "setColorsFromBase", None)
-                    if callable(set_base_color):
-                        try:
-                            set_base_color(color)
-                            color_set = True
-                        except (TypeError, ValueError):
-                            pass
-                if not color_set:
-                    _log.warning("Could not apply line color to 3D material on layer %s",
-                                 layer.name())
-
-            material_set = False
-            for setter_name in ("setMaterialSettings", "setMaterial"):
-                set_material = getattr(line_3d, setter_name, None)
-                if not callable(set_material):
-                    continue
-                try:
-                    set_material(material)
-                    material_set = True
-                    break
-                except (TypeError, ValueError):
-                    continue
-            if not material_set:
-                _log.warning("Could not attach a 3D material to layer %s", layer.name())
-
-            set_width = getattr(line_3d, "setWidth", None)
-            if line_width is not None and callable(set_width):
-                set_width(line_width)
-
-            set_renderer_3d = getattr(layer, "setRenderer3D", None)
-            if callable(set_renderer_3d):
-                set_renderer_3d(QgsVectorLayer3DRenderer(line_3d))
-            else:
-                _log.warning("3D line rendering is unavailable for layer %s", layer.name())
-        except Exception:
-            _log.warning("Could not configure 3D line visualization on layer %s",
-                         layer.name(), exc_info=True)
 
 
 def _line_symbol_color(symbol):
@@ -188,29 +128,6 @@ def _line_symbol_color(symbol):
         return color if color.isValid() else None
     except (ImportError, TypeError, ValueError):
         return None
-
-
-def _line_symbol_width(symbol):
-    try:
-        layer_count = int(symbol.symbolLayerCount())
-    except (AttributeError, TypeError, ValueError, RuntimeError):
-        return 1.0
-
-    for index in range(layer_count):
-        try:
-            symbol_layer = symbol.symbolLayer(index)
-        except (AttributeError, IndexError, TypeError, RuntimeError):
-            return 1.0
-        if not isinstance(symbol_layer, QgsLineSymbolLayer):
-            continue
-
-        try:
-            width = float(symbol_layer.width())
-        except (AttributeError, TypeError, ValueError, RuntimeError):
-            return 1.0
-        return width if math.isfinite(width) and width >= 0 else 1.0
-
-    return 1.0
 
 
 def default_group_name(cad_path: str) -> str:

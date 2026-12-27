@@ -565,7 +565,8 @@ class CadToGisDialog(QDialog):
                     driver="GPKG" if driver=="GPKG" else "ESRI Shapefile",
                     overwrite=overwrite,
                     on_progress=self._plain_log,
-                    single_layer_per_geom=self.chk_single.isChecked()
+                    single_layer_per_geom=self.chk_single.isChecked(),
+                    enable_3d=True,
                 )
             finally:
                 if temp_dir and os.path.isdir(temp_dir):

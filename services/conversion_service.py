@@ -1341,6 +1341,7 @@ def write_outputs(
     on_progress: ProgressCB = None,
     layer_prefix: str = "",
     single_layer_per_geom: bool = False,
+    enable_3d: bool = True,
 ):
     """Write buckets to:
       - GPKG: one file, one layer per bucket named "<prefix><Layer>_<GEOM>"
@@ -1349,6 +1350,8 @@ def write_outputs(
 
     Returned dicts: {"path", "layer" (= GPKG layer / file stem actually written),
                      "src_layer", "geom", "count"}
+    enable_3d controls embedded GPKG line styles (enabled by default); Shapefiles
+    do not support embedded QGIS layer styles.
 
     Fixes: GPKG layers were named only by CAD layer, so LINE/POLYGON/POINT of the
     same CAD layer overwrote each other; non-ASCII layer names collided in SHP.
@@ -1398,6 +1401,16 @@ def write_outputs(
                 say(f"[write] GPKG: {lname} ({len(gdf)}) → {gpkg}")
             except Exception as ex:
                 say(f"[write:error] GPKG layer {lname} failed: {ex}")
+        if enable_3d:
+            line_layers = [item["layer"] for item in written
+                           if str(item.get("geom", "")).upper() == "LINE"]
+            if line_layers:
+                try:
+                    from .gpkg_3d_styles import write_gpkg_line_styles
+                    styled_count = write_gpkg_line_styles(gpkg, line_layers)
+                    say(f"[write] Embedded 3D styles for {styled_count} GPKG line layer(s)")
+                except Exception as ex:
+                    say(f"[write:warn] Could not embed GPKG line styles: {ex}")
         return written
 
     # ---------------- Shapefile ----------------
