@@ -13,7 +13,7 @@ import math
 import os
 from typing import Iterable, List, Optional, Tuple
 
-from qgis.core import QgsLineSymbol, QgsProject, QgsVectorLayer
+from qgis.core import QgsLineSymbol, QgsLineSymbolLayer, QgsProject, QgsVectorLayer
 
 _log = logging.getLogger(__name__)
 _GEOM_ORDER = {"POINT": 0, "LINE": 1, "POLYGON": 2}
@@ -80,6 +80,8 @@ def _configure_line_layer(layer: QgsVectorLayer, *, show_vertices: bool, enable_
         return
 
     color = _line_symbol_color(symbol)
+    # setSymbol() can delete this renderer-owned symbol when vertex markers are added.
+    line_width = _line_symbol_width(symbol) if enable_3d else None
 
     if show_vertices:
         if color is None:
@@ -148,15 +150,9 @@ def _configure_line_layer(layer: QgsVectorLayer, *, show_vertices: bool, enable_
             if not material_set:
                 _log.warning("Could not attach a 3D material to layer %s", layer.name())
 
-            width_getter = getattr(symbol, "width", None)
             set_width = getattr(line_3d, "setWidth", None)
-            if callable(width_getter) and callable(set_width):
-                try:
-                    width = float(width_getter())
-                except (TypeError, ValueError):
-                    width = None
-                if width is not None and math.isfinite(width):
-                    set_width(width)
+            if line_width is not None and callable(set_width):
+                set_width(line_width)
 
             set_renderer_3d = getattr(layer, "setRenderer3D", None)
             if callable(set_renderer_3d):
@@ -192,6 +188,29 @@ def _line_symbol_color(symbol):
         return color if color.isValid() else None
     except (ImportError, TypeError, ValueError):
         return None
+
+
+def _line_symbol_width(symbol):
+    try:
+        layer_count = int(symbol.symbolLayerCount())
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        return 1.0
+
+    for index in range(layer_count):
+        try:
+            symbol_layer = symbol.symbolLayer(index)
+        except (AttributeError, IndexError, TypeError, RuntimeError):
+            return 1.0
+        if not isinstance(symbol_layer, QgsLineSymbolLayer):
+            continue
+
+        try:
+            width = float(symbol_layer.width())
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            return 1.0
+        return width if math.isfinite(width) and width >= 0 else 1.0
+
+    return 1.0
 
 
 def default_group_name(cad_path: str) -> str:
